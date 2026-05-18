@@ -1,0 +1,27 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smart-ecommerce-ml-pipeline
+  labels:
+    app: smart-ecommerce
+    component: ml-pipeline
+spec:
+  template:
+    metadata:
+      labels:
+        app: smart-ecommerce
+    spec:
+      containers:
+      - name: ml-pipeline
+        image: smart-ecommerce:latest
+        imagePullPolicy: Never
+        command: ["python", "-m", "ml.pipeline"]
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+      restartPolicy: Never
+  backoffLimit: 3

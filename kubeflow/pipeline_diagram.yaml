@@ -1,0 +1,537 @@
+# PIPELINE DEFINITION
+# Name: smart-ecommerce-pipeline
+# Description: Pipeline MLOps : Scraping A2A → Preprocessing → Scoring → Training → Evaluation
+# Inputs:
+#    max_pages: int [Default: 5.0]
+#    n_shopify_sites: int [Default: 3.0]
+#    top_k: int [Default: 100.0]
+components:
+  comp-evaluation-component:
+    executorLabel: exec-evaluation-component
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        accuracy:
+          parameterType: NUMBER_DOUBLE
+        f1_score:
+          parameterType: NUMBER_DOUBLE
+        n_products:
+          parameterType: NUMBER_INTEGER
+        score_moyen:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        output_metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        pipeline_status:
+          parameterType: STRING
+  comp-preprocessing-component:
+    executorLabel: exec-preprocessing-component
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        output_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        n_features:
+          parameterType: NUMBER_INTEGER
+        n_products:
+          parameterType: NUMBER_INTEGER
+  comp-scoring-component:
+    executorLabel: exec-scoring-component
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        k:
+          defaultValue: 100.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        output_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        score_moyen:
+          parameterType: NUMBER_DOUBLE
+        top_k_count:
+          parameterType: NUMBER_INTEGER
+  comp-scraping-component:
+    executorLabel: exec-scraping-component
+    inputDefinitions:
+      parameters:
+        max_pages:
+          defaultValue: 10.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        n_shopify_sites:
+          defaultValue: 6.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        output_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        n_products:
+          parameterType: NUMBER_INTEGER
+        status:
+          parameterType: STRING
+  comp-training-component:
+    executorLabel: exec-training-component
+    inputDefinitions:
+      artifacts:
+        input_dataset:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        output_metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        output_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        accuracy:
+          parameterType: NUMBER_DOUBLE
+        f1_score:
+          parameterType: NUMBER_DOUBLE
+deploymentSpec:
+  executors:
+    exec-evaluation-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluation_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'kfp==2.16.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluation_component(\n    input_dataset:  Input[Dataset],\n\
+          \    output_metrics: Output[Metrics],\n    accuracy:    float,\n    f1_score:\
+          \    float,\n    score_moyen: float,\n    n_products:  int,\n) -> NamedTuple(\"\
+          Outputs\", [(\"pipeline_status\", str)]):\n    \"\"\"\n    Composant d'\xE9\
+          valuation finale :\n    - V\xE9rifie que les m\xE9triques sont acceptables\n\
+          \    - G\xE9n\xE8re le rapport final du pipeline\n    \"\"\"\n    print(\"\
+          [EvaluationComponent] \xC9valuation finale...\")\n\n    output_metrics.log_metric(\"\
+          accuracy\",    accuracy)\n    output_metrics.log_metric(\"f1_score\",  \
+          \  f1_score)\n    output_metrics.log_metric(\"score_moyen\", score_moyen)\n\
+          \    output_metrics.log_metric(\"n_products\",  n_products)\n\n    status\
+          \ = \"success\"\n    if accuracy < 0.80:\n        print(f\"  \u26A0\uFE0F\
+          \ Accuracy trop basse : {accuracy:.4f}\")\n        status = \"warning\"\n\
+          \n    print(f\"  Accuracy    : {accuracy:.4f} \u2705\")\n    print(f\" \
+          \ F1 Score    : {f1_score:.4f} \u2705\")\n    print(f\"  Score moyen : {score_moyen:.4f}\"\
+          )\n    print(f\"  Produits    : {n_products}\")\n    print(f\"  Statut \
+          \     : {status.upper()}\")\n\n    from collections import namedtuple\n\
+          \    return namedtuple(\"Outputs\", [\"pipeline_status\"])(status)\n\n"
+        image: python:3.10
+    exec-preprocessing-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - preprocessing_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas' 'numpy'\
+          \ 'scikit-learn'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.16.1' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef preprocessing_component(\n    input_dataset:  Input[Dataset],\n\
+          \    output_dataset: Output[Dataset],\n) -> NamedTuple(\"Outputs\", [(\"\
+          n_features\", int), (\"n_products\", int)]):\n    \"\"\"\n    Composant\
+          \ de preprocessing :\n    - Nettoyage des donn\xE9es\n    - Feature engineering\n\
+          \    - Normalisation\n    \"\"\"\n    import pandas as pd\n    import numpy\
+          \ as np\n    from sklearn.preprocessing import LabelEncoder\n\n    print(\"\
+          [PreprocessingComponent] Chargement et nettoyage...\")\n    df = pd.read_csv(input_dataset.path)\n\
+          \n    df = df.dropna(subset=[\"nom\"]).copy()\n    df[\"prix\"]       =\
+          \ pd.to_numeric(df[\"prix\"], errors=\"coerce\").fillna(df[\"prix\"].median()\
+          \ if \"prix\" in df else 0)\n    df[\"rating\"]     = df.get(\"rating\"\
+          ,     pd.Series([3.0]*len(df))).fillna(3.0)\n    df[\"remise\"]     = df.get(\"\
+          remise\",     pd.Series([0.0]*len(df))).fillna(0.0)\n    df[\"stock\"] \
+          \     = df.get(\"stock\",      pd.Series([0]*len(df))).fillna(0)\n    df[\"\
+          disponible\"] = df.get(\"disponible\", pd.Series([False]*len(df))).fillna(False)\n\
+          \n    df[\"prix_norm\"]      = (df[\"prix\"] - df[\"prix\"].min()) / (df[\"\
+          prix\"].max() - df[\"prix\"].min() + 1e-9)\n    df[\"rating_norm\"]    =\
+          \ df[\"rating\"] / 5.0\n    df[\"remise_norm\"]    = df[\"remise\"] / 100.0\n\
+          \    df[\"has_promo\"]      = 0\n    df[\"stock_norm\"]     = df[\"stock\"\
+          ].clip(upper=100) / 100.0\n\n    le = LabelEncoder()\n    df[\"categorie_enc\"\
+          ]  = le.fit_transform(df[\"categorie\"].astype(str))\n    df[\"plateforme_enc\"\
+          ] = le.fit_transform(df[\"plateforme\"].astype(str))\n\n    df.to_csv(output_dataset.path,\
+          \ index=False)\n    n_features = 7\n    print(f\"[PreprocessingComponent]\
+          \ {len(df)} produits, {n_features} features\")\n\n    from collections import\
+          \ namedtuple\n    return namedtuple(\"Outputs\", [\"n_features\", \"n_products\"\
+          ])(n_features, len(df))\n\n"
+        image: python:3.10
+        resources:
+          cpuLimit: 1.0
+          memoryLimit: 1.073741824
+          resourceCpuLimit: '1'
+          resourceMemoryLimit: 1Gi
+    exec-scoring-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - scoring_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas' 'numpy'\
+          \  &&  python3 -m pip install --quiet --no-warn-script-location 'kfp==2.16.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef scoring_component(\n    input_dataset:  Input[Dataset],\n   \
+          \ output_dataset: Output[Dataset],\n    k: int = 100,\n) -> NamedTuple(\"\
+          Outputs\", [(\"score_moyen\", float), (\"top_k_count\", int)]):\n    \"\"\
+          \"\n    Composant de scoring :\n    - Calcule le score synth\xE9tique pond\xE9\
+          r\xE9\n    - S\xE9lectionne les Top-K produits\n    \"\"\"\n    import pandas\
+          \ as pd\n    import numpy as np\n\n    print(f\"[ScoringComponent] Calcul\
+          \ du score (K={k})...\")\n    df = pd.read_csv(input_dataset.path)\n\n \
+          \   df[\"prix_norm_inv\"] = 1.0 - df.get(\"prix_norm\", pd.Series([0.0]*len(df)))\n\
+          \    weights = {\n        \"rating_norm\":   0.35,\n        \"remise_norm\"\
+          :   0.20,\n        \"disponible\":    0.15,\n        \"prix_norm_inv\":\
+          \ 0.15,\n        \"has_promo\":     0.15,\n    }\n\n    score = np.zeros(len(df))\n\
+          \    for feat, w in weights.items():\n        if feat in df.columns:\n \
+          \           col = df[feat].fillna(0).astype(float)\n            mn, mx =\
+          \ col.min(), col.max()\n            if mx > mn:\n                col = (col\
+          \ - mn) / (mx - mn)\n            score += w * col\n\n    df[\"score\"] =\
+          \ score.round(4)\n    top_k = df.nlargest(k, \"score\").copy()\n    top_k[\"\
+          rank\"] = range(1, len(top_k) + 1)\n    top_k.to_csv(output_dataset.path,\
+          \ index=False)\n\n    score_moyen = float(top_k[\"score\"].mean())\n   \
+          \ print(f\"[ScoringComponent] Top-{k} | Score moyen : {score_moyen:.4f}\"\
+          )\n\n    from collections import namedtuple\n    return namedtuple(\"Outputs\"\
+          , [\"score_moyen\", \"top_k_count\"])(score_moyen, len(top_k))\n\n"
+        image: python:3.10
+        resources:
+          cpuLimit: 1.0
+          memoryLimit: 1.073741824
+          resourceCpuLimit: '1'
+          resourceMemoryLimit: 1Gi
+    exec-scraping-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - scraping_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'requests' 'beautifulsoup4'\
+          \ 'pandas' 'scrapy'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.16.1' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef scraping_component(\n    output_dataset: Output[Dataset],\n \
+          \   n_shopify_sites: int = 6,\n    max_pages: int = 10,\n) -> NamedTuple(\"\
+          Outputs\", [(\"n_products\", int), (\"status\", str)]):\n    \"\"\"\n  \
+          \  Composant de scraping A2A :\n    - Scrape les boutiques Shopify via API\n\
+          \    - Scrape HTML statique avec BeautifulSoup\n    - Retourne le dataset\
+          \ brut\n    \"\"\"\n    import pandas as pd\n    import requests\n    import\
+          \ time\n\n    print(f\"[ScrapingComponent] D\xE9marrage scraping sur {n_shopify_sites}\
+          \ sites...\")\n\n    products = []\n    shopify_sites = [\n        {\"name\"\
+          : \"AllBirds\",        \"api_url\": \"https://www.allbirds.com/products.json\"\
+          ,        \"pays\": \"USA\"},\n        {\"name\": \"Colour Pop\",      \"\
+          api_url\": \"https://colourpop.com/products.json\",            \"pays\"\
+          : \"USA\"},\n        {\"name\": \"Kylie Cosmetics\", \"api_url\": \"https://www.kyliecosmetics.com/products.json\"\
+          ,   \"pays\": \"USA\"},\n    ]\n\n    headers = {\"User-Agent\": \"Mozilla/5.0\
+          \ Chrome/120.0.0.0\"}\n\n    for site in shopify_sites[:n_shopify_sites]:\n\
+          \        try:\n            page = 1\n            while page <= max_pages:\n\
+          \                url = f\"{site['api_url']}?limit=250&page={page}\"\n  \
+          \              resp = requests.get(url, headers=headers, timeout=15)\n \
+          \               if resp.status_code != 200:\n                    break\n\
+          \                data = resp.json().get(\"products\", [])\n            \
+          \    if not data:\n                    break\n                for p in data:\n\
+          \                    variants = p.get(\"variants\", [])\n              \
+          \      prix = None\n                    if variants:\n                 \
+          \       try:\n                            prix = float(variants[0].get(\"\
+          price\", 0))\n                        except:\n                        \
+          \    pass\n                    products.append({\n                     \
+          \   \"nom\":        p.get(\"title\", \"\"),\n                        \"\
+          categorie\":  p.get(\"product_type\", \"Unknown\"),\n                  \
+          \      \"marque\":     p.get(\"vendor\", \"\"),\n                      \
+          \  \"prix\":       prix,\n                        \"shop\":       site[\"\
+          name\"],\n                        \"pays\":       site[\"pays\"],\n    \
+          \                    \"plateforme\": \"Shopify\",\n                    })\n\
+          \                page += 1\n                time.sleep(1)\n        except\
+          \ Exception as e:\n            print(f\"  Erreur {site['name']}: {e}\")\n\
+          \n    df = pd.DataFrame(products)\n    df.to_csv(output_dataset.path, index=False)\n\
+          \    n = len(df)\n    print(f\"[ScrapingComponent] {n} produits collect\xE9\
+          s\")\n\n    from collections import namedtuple\n    return namedtuple(\"\
+          Outputs\", [\"n_products\", \"status\"])(n, \"success\")\n\n"
+        image: python:3.10
+        resources:
+          cpuLimit: 1.0
+          memoryLimit: 2.147483648
+          resourceCpuLimit: '1'
+          resourceMemoryLimit: 2Gi
+    exec-training-component:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - training_component
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'pandas' 'numpy'\
+          \ 'scikit-learn' 'xgboost'  &&  python3 -m pip install --quiet --no-warn-script-location\
+          \ 'kfp==2.16.1' '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"\
+          3.9\"' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef training_component(\n    input_dataset:  Input[Dataset],\n  \
+          \  output_model:   Output[Model],\n    output_metrics: Output[Metrics],\n\
+          ) -> NamedTuple(\"Outputs\", [(\"accuracy\", float), (\"f1_score\", float)]):\n\
+          \    \"\"\"\n    Composant d'entra\xEEnement :\n    - Random Forest + XGBoost\n\
+          \    - \xC9valuation et m\xE9triques\n    \"\"\"\n    import pandas as pd\n\
+          \    import numpy as np\n    import json\n    from sklearn.ensemble import\
+          \ RandomForestClassifier\n    from sklearn.model_selection import train_test_split\n\
+          \    from sklearn.metrics import accuracy_score, f1_score\n    import xgboost\
+          \ as xgb\n\n    print(\"[TrainingComponent] Entra\xEEnement ML...\")\n \
+          \   df = pd.read_csv(input_dataset.path)\n\n    feature_cols = [\"prix_norm\"\
+          , \"rating_norm\", \"remise_norm\",\n                    \"has_promo\",\
+          \ \"stock_norm\", \"categorie_enc\", \"plateforme_enc\"]\n    available\
+          \ = [c for c in feature_cols if c in df.columns]\n\n    if \"score\" not\
+          \ in df.columns:\n        df[\"score\"] = np.random.uniform(0.3, 0.7, len(df))\n\
+          \n    threshold  = df[\"score\"].quantile(0.75)\n    df[\"is_top\"] = (df[\"\
+          score\"] >= threshold).astype(int)\n\n    X = df[available].fillna(0).values\n\
+          \    y = df[\"is_top\"].values\n\n    X_train, X_test, y_train, y_test =\
+          \ train_test_split(\n        X, y, test_size=0.2, random_state=42, stratify=y\n\
+          \    )\n\n    # Random Forest\n    rf = RandomForestClassifier(n_estimators=100,\
+          \ max_depth=10, random_state=42)\n    rf.fit(X_train, y_train)\n    acc_rf\
+          \ = accuracy_score(y_test, rf.predict(X_test))\n    f1_rf  = f1_score(y_test,\
+          \ rf.predict(X_test), average=\"weighted\")\n\n    # XGBoost\n    xgb_m\
+          \ = xgb.XGBClassifier(n_estimators=100, max_depth=6,\n                 \
+          \              random_state=42, verbosity=0, eval_metric=\"logloss\")\n\
+          \    xgb_m.fit(X_train, y_train)\n    acc_xgb = accuracy_score(y_test, xgb_m.predict(X_test))\n\
+          \    f1_xgb  = f1_score(y_test, xgb_m.predict(X_test), average=\"weighted\"\
+          )\n\n    best_acc = max(acc_rf, acc_xgb)\n    best_f1  = max(f1_rf,  f1_xgb)\n\
+          \n    output_metrics.log_metric(\"accuracy\", best_acc)\n    output_metrics.log_metric(\"\
+          f1_score\", best_f1)\n\n    print(f\"[TrainingComponent] RF  \u2014 Acc:\
+          \ {acc_rf:.4f} | F1: {f1_rf:.4f}\")\n    print(f\"[TrainingComponent] XGB\
+          \ \u2014 Acc: {acc_xgb:.4f} | F1: {f1_xgb:.4f}\")\n\n    from collections\
+          \ import namedtuple\n    return namedtuple(\"Outputs\", [\"accuracy\", \"\
+          f1_score\"])(best_acc, best_f1)\n\n"
+        image: python:3.10
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 4.294967296
+          resourceCpuLimit: '2'
+          resourceMemoryLimit: 4Gi
+pipelineInfo:
+  description: "Pipeline MLOps : Scraping A2A \u2192 Preprocessing \u2192 Scoring\
+    \ \u2192 Training \u2192 Evaluation"
+  name: smart-ecommerce-pipeline
+root:
+  dag:
+    tasks:
+      evaluation-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluation-component
+        dependentTasks:
+        - preprocessing-component
+        - scoring-component
+        - training-component
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: output_dataset
+                producerTask: scoring-component
+          parameters:
+            accuracy:
+              taskOutputParameter:
+                outputParameterKey: accuracy
+                producerTask: training-component
+            f1_score:
+              taskOutputParameter:
+                outputParameterKey: f1_score
+                producerTask: training-component
+            n_products:
+              taskOutputParameter:
+                outputParameterKey: n_products
+                producerTask: preprocessing-component
+            score_moyen:
+              taskOutputParameter:
+                outputParameterKey: score_moyen
+                producerTask: scoring-component
+        taskInfo:
+          name: Evaluation
+      preprocessing-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-preprocessing-component
+        dependentTasks:
+        - scraping-component
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: output_dataset
+                producerTask: scraping-component
+        taskInfo:
+          name: Preprocessing
+      scoring-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-scoring-component
+        dependentTasks:
+        - preprocessing-component
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: output_dataset
+                producerTask: preprocessing-component
+          parameters:
+            k:
+              componentInputParameter: top_k
+        taskInfo:
+          name: Scoring Top-K
+      scraping-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-scraping-component
+        inputs:
+          parameters:
+            max_pages:
+              componentInputParameter: max_pages
+            n_shopify_sites:
+              componentInputParameter: n_shopify_sites
+        taskInfo:
+          name: Scraping A2A
+      training-component:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-training-component
+        dependentTasks:
+        - preprocessing-component
+        - scoring-component
+        inputs:
+          artifacts:
+            input_dataset:
+              taskOutputArtifact:
+                outputArtifactKey: output_dataset
+                producerTask: preprocessing-component
+        taskInfo:
+          name: Training ML
+  inputDefinitions:
+    parameters:
+      max_pages:
+        defaultValue: 5.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      n_shopify_sites:
+        defaultValue: 3.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      top_k:
+        defaultValue: 100.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.16.1

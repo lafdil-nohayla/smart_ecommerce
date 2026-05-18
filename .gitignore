@@ -1,0 +1,11 @@
+node_modules/
+.idea/
+.gradle/
+build/
+*.log
+venv/
+__pycache__/
+.pytest_cache/
+.vscode/
+minikube-linux-amd64
+data/
